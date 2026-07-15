@@ -121,6 +121,20 @@ class Options:
     # checks whether you are using an octave and the corresponding API
     analog_output: bool = False
 
+    # checks what pi pulse shape you want to use
+    pi_pulse_shape: str = "gaussian"
+
+    # check which qubit preparation method you want to use
+    prep_method: str = "waiting"
+
+    # readout thresholding line slope and offset
+    threshold_line_params: Optional[list] = None
+
+    # depletion time of your resonator
+    depletion_time: Optional[int] = 4000 # ns
+
+    # define where to check relative to the active reset threshold
+    greater_or_lesser_than_threshold: Optional[int] = "lesser"
 
 options = Options()
 
@@ -129,8 +143,47 @@ def prep_by_wait():
     wait(options.repetition_delay // 4, options.readout_element)
     align()
 
+def active_rest():
 
-prepare = prep_by_wait
+    # declare the threshold slope and offset
+    m = options.threshold_line_params[0]
+    c = options.threshold_line_params[1]
+
+    # determine if the excited state blob is above or below the readout threshold
+    if (options.greater_or_lesser_than_threshold == "lesser"):
+        threshold_zone = -1
+    else:
+        threshold_zone = 1
+
+    I_check = declare(fixed)
+    Q_check = declare(fixed)
+    Q_thresh = declare(fixed)
+    threshold = declare(int)
+    assign(threshold, threshold_zone)
+    with if_(threshold < 0):
+        measure_qubit(I_check,Q_check)
+        assign(Q_thresh, -m*I_check+c)
+        with while_(Q_check < Q_thresh):
+            play(f'{options.qubit_element}_pi_pulse', 
+                 f'{options.qubit_element}', condition=(Q_check < Q_thresh))
+            align()
+            measure_qubit(I_check,Q_check)
+            wait(options.depletion_time//4)
+    with elif_(threshold > 0):
+        measure_qubit(I_check,Q_check)
+        assign(Q_thresh, -m*I_check+c)
+        with while_(Q_check > Q_thresh):
+            play(f'{options.qubit_element}_pi_pulse', 
+                 f'{options.qubit_element}', condition=(Q_check > Q_thresh))
+            align()
+            measure_qubit(I_check,Q_check)
+            wait(options.depletion_time//4)
+
+
+if options.prep_method == "waiting":
+    prepare = prep_by_wait
+elif options.prep_method == "active":
+    prepare = active_rest
 
 
 def measure_full_integration(I, Q):
